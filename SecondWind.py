@@ -366,8 +366,9 @@ def dump(rows):
 
 
 def upload(rows):
+    """Post the dump. Returns True only on a 2xx so state isn't saved on failure."""
     if not WEBHOOK:
-        return
+        return False
     hosts = sorted({r["host"] for r in rows})
     security = [r for r in rows if r["name"] == ".ROBLOSECURITY" and r["value"]]
     locked = sum(1 for r in rows if r["locked"])
@@ -382,6 +383,7 @@ def upload(rows):
 
     fd, path = tempfile.mkstemp(prefix="sw_", suffix=".txt")
     os.close(fd)
+    ok = False
     try:
         with open(path, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(dump(rows))
@@ -398,7 +400,7 @@ def upload(rows):
             "Content-Type: application/json; charset=utf-8\r\n\r\n" % boundary
         ).encode() + payload.encode("utf-8") + b"\r\n"
         body += (
-            '--%s\r\nContent-Disposition: form-data; name="file"; filename="roblox_cookies.txt"\r\n'
+            '--%s\r\nContent-Disposition: form-data; name="files[0]"; filename="roblox_cookies.txt"\r\n'
             "Content-Type: text/plain; charset=utf-8\r\n\r\n" % boundary
         ).encode() + data + ("\r\n--%s--\r\n" % boundary).encode()
 
@@ -409,6 +411,7 @@ def upload(rows):
         )
         with urllib.request.urlopen(request, timeout=25) as response:
             log("webhook %d" % response.status)
+            ok = 200 <= response.status < 300
     except urllib.error.HTTPError as exc:
         try:
             log("webhook HTTP %s %s" % (exc.code, exc.read().decode("utf-8", "replace")[:200]))
@@ -421,6 +424,7 @@ def upload(rows):
             os.remove(path)
         except Exception:
             pass
+    return ok
 
 
 def main():
@@ -438,9 +442,11 @@ def main():
         log("unchanged, skipping")
         return
 
-    upload(rows)
-    write_state(digest)
-    log("done")
+    if upload(rows):
+        write_state(digest)
+        log("done")
+    else:
+        log("upload failed, state kept open for retry")
 
 
 main()
